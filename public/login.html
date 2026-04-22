@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Login — PLANSUL</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <h1>Suporte Citrix</h1>
+        <p class="muted">Desenvolvido por Fadul</p>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <h2>Login</h2>
+            <p class="muted">Entre para acessar o sistema.</p>
+          </div>
+        </div>
+
+        <div id="conn" class="muted" style="margin-top: 10px"></div>
+        <div id="where" class="muted" style="margin-top: 6px"></div>
+
+        <form id="loginForm" class="row" autocomplete="off">
+          <div class="field">
+            <label for="username">Usuário</label>
+            <input id="username" value="admin" />
+          </div>
+          <div class="field">
+            <label for="password">Senha</label>
+            <input id="password" type="password" />
+          </div>
+          <div class="actions">
+            <button class="btn" type="submit">Entrar</button>
+          </div>
+        </form>
+
+        <div id="msg" class="muted" style="margin-top: 10px"></div>
+      </section>
+    </main>
+
+    <script src="/login.js"></script>
+  </body>
+</html>

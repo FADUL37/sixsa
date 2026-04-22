@@ -1,0 +1,14 @@
+services:
+  suporte-citrix:
+    build: .
+    container_name: suporte-citrix
+    restart: unless-stopped
+    ports:
+      - "5176:5173"
+    environment:
+      ADMIN_USER: "${ADMIN_USER:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
+      HOST: "0.0.0.0"
+      PORT: "5173"
+      ALLOW_REMOTE: "true"
+      ENABLE_CLEANUP: "0"

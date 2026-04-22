@@ -1,0 +1,16 @@
+FROM node:24-alpine
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=5173
+ENV ALLOW_REMOTE=true
+ENV ENABLE_CLEANUP=0
+
+COPY . .
+
+EXPOSE 5173
+
+CMD ["node", "server.js"]
+

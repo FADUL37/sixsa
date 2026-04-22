@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Velocidade + Limpeza (Local)</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div class="row">
+          <div>
+            <h1>Suporte Citrix</h1>
+            <p class="muted">Desenvolvido por Fadul</p>
+          </div>
+          <div class="actions">
+            <button id="btnLogout" class="btn btn-secondary" type="button">Sair</button>
+          </div>
+        </div>
+      </header>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <h2>Teste de áudio (Headset/Mic)</h2>
+            <p class="muted">Grave e reproduza para validar microfone e saída de áudio.</p>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="audioDevice">Microfone</label>
+            <select id="audioDevice"></select>
+          </div>
+          <div class="actions">
+            <button id="btnAudioPerm" class="btn btn-secondary" type="button">Permitir microfone</button>
+            <button id="btnRecord" class="btn" type="button">Gravar</button>
+            <button id="btnStop" class="btn btn-secondary" type="button">Parar</button>
+            <button id="btnPlay" class="btn" type="button">Reproduzir</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="metric wide">
+            <div class="label">Status</div>
+            <div id="audioStatus" class="value">—</div>
+          </div>
+        </div>
+
+        <audio id="audioPlayer" controls class="audio"></audio>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <h2>Teste de conexão</h2>
+            <p class="muted">Validação e teste de velocidade.</p>
+          </div>
+          <div class="actions">
+            <button id="btnConn" class="btn btn-secondary" type="button">Validar</button>
+            <button id="btnSpeed" class="btn" type="button">Iniciar teste</button>
+          </div>
+        </div>
+
+        <div class="grid">
+          <div class="metric">
+            <div class="label">Latência</div>
+            <div id="latency" class="value">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Download</div>
+            <div id="download" class="value">—</div>
+          </div>
+          <div class="metric">
+            <div class="label">Upload</div>
+            <div id="upload" class="value">—</div>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top: 12px">
+          <div class="metric wide">
+            <div class="label">Status</div>
+            <div id="connStatus" class="value">—</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <div>
+            <h2>Suporte Citrix</h2>
+            <p class="muted">Ações locais para correção e limpeza.</p>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="actions">
+            <button id="btnCleanup" class="btn btn-danger">Executar limpeza</button>
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="metric wide">
+            <div class="label">Status</div>
+            <div id="cleanupStatus" class="value">—</div>
+          </div>
+        </div>
+
+        <div id="cleanupMsg" class="muted" style="margin-top: 10px"></div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
