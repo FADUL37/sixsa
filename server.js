@@ -4,6 +4,7 @@ const path = require("path");
 const os = require("os");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const net = require("net");
 
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT_ENV = process.env.PORT;
@@ -26,6 +27,19 @@ const CLEANUP_SUPPORTED_PLATFORM = process.platform === "win32";
 const CLEANUP_ENABLED =
   CLEANUP_SUPPORTED_PLATFORM && (process.env.ENABLE_CLEANUP || "").toLowerCase() !== "false" && process.env.ENABLE_CLEANUP !== "0";
 
+const SERVER_CLEANUP_ENABLED =
+  !CLEANUP_SUPPORTED_PLATFORM &&
+  (process.env.ENABLE_SERVER_CLEANUP || "").toLowerCase() !== "false" &&
+  process.env.ENABLE_SERVER_CLEANUP !== "0";
+
+const SUPPORT_CLEANUP_ENABLED = CLEANUP_ENABLED || SERVER_CLEANUP_ENABLED;
+
+const MONITOR_URL = process.env.MONITOR_URL || "https://web.alerquim.com";
+const MONITOR_NAME = process.env.MONITOR_NAME || "Alerquim";
+const MONITOR_INTERVAL_MS = Number(process.env.MONITOR_INTERVAL_MS) || 5000;
+const MONITOR_TIMEOUT_MS = Number(process.env.MONITOR_TIMEOUT_MS) || 5000;
+const MONITOR_LOG_LIMIT = 200;
+
 const SESSION_COOKIE = "sc_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
@@ -37,6 +51,18 @@ const sessions = new Map();
 let listenPort = null;
 let lastCleanupRun = null;
 let currentCleanup = null;
+
+let monitorState = {
+  name: MONITOR_NAME,
+  url: MONITOR_URL,
+  ok: null,
+  status: null,
+  latencyMs: null,
+  checkedAt: null,
+  error: null,
+};
+const monitorLogs = [];
+const monitorClients = new Set();
 
 function isLocalRequest(req) {
   const addr = req.socket.remoteAddress;
@@ -64,6 +90,102 @@ function sendText(res, statusCode, text) {
   });
   res.end(text);
 }
+
+function sendSseHeaders(res) {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-store",
+    connection: "keep-alive",
+  });
+  res.write("\n");
+}
+
+function sseSend(res, event, data) {
+  res.write(`event: ${event}\n`);
+  res.write(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+function broadcastMonitor(data) {
+  for (const client of monitorClients) {
+    try {
+      sseSend(client, "monitor", data);
+    } catch (e) {}
+  }
+}
+
+async function checkHttp(url) {
+  const controller = new AbortController();
+  const t0 = Date.now();
+  const timeout = setTimeout(() => controller.abort(), MONITOR_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      redirect: "manual",
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    const t1 = Date.now();
+    return { ok: res.ok, status: res.status, latencyMs: t1 - t0, error: null };
+  } catch (e) {
+    const t1 = Date.now();
+    const msg = e && typeof e.message === "string" ? e.message : "Falha ao conectar.";
+    return { ok: false, status: null, latencyMs: t1 - t0, error: msg };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function tcpPing(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const t0 = Date.now();
+    let done = false;
+
+    const finish = (ok, err) => {
+      if (done) return;
+      done = true;
+      try {
+        socket.destroy();
+      } catch (e) {}
+      const t1 = Date.now();
+      resolve({ ok, latencyMs: t1 - t0, error: err || null });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true, null));
+    socket.once("timeout", () => finish(false, "timeout"));
+    socket.once("error", () => finish(false, "error"));
+    socket.connect(port, host);
+  });
+}
+
+async function runMonitorTick() {
+  const result = await checkHttp(MONITOR_URL);
+  monitorState = {
+    ...monitorState,
+    ok: Boolean(result.ok),
+    status: result.status,
+    latencyMs: result.latencyMs,
+    checkedAt: new Date().toISOString(),
+    error: result.error,
+  };
+
+  monitorLogs.push({
+    ts: monitorState.checkedAt,
+    ok: monitorState.ok,
+    status: monitorState.status,
+    latencyMs: monitorState.latencyMs,
+    error: monitorState.error,
+  });
+  while (monitorLogs.length > MONITOR_LOG_LIMIT) monitorLogs.shift();
+
+  broadcastMonitor({ state: monitorState, log: monitorLogs[monitorLogs.length - 1] });
+}
+
+setInterval(() => {
+  runMonitorTick().catch(() => {});
+}, MONITOR_INTERVAL_MS);
+runMonitorTick().catch(() => {});
 
 function parseCookies(req) {
   const header = req.headers.cookie || "";
@@ -160,14 +282,51 @@ function readJsonBody(req) {
 }
 
 function startCleanup() {
-  if (!CLEANUP_ENABLED) {
+  if (!SUPPORT_CLEANUP_ENABLED) {
     return {
       ok: false,
       status: 400,
       error: CLEANUP_SUPPORTED_PLATFORM
         ? "Limpeza desabilitada neste servidor."
-        : "Limpeza disponível apenas no Windows local.",
+        : "Limpeza desabilitada neste servidor.",
     };
+  }
+
+  if (!CLEANUP_ENABLED && SERVER_CLEANUP_ENABLED) {
+    const startedAt = new Date().toISOString();
+    const tmpDir = os.tmpdir();
+
+    let deletedFiles = 0;
+    let freedBytes = 0;
+    try {
+      const entries = fs.readdirSync(tmpDir, { withFileTypes: true });
+      for (const ent of entries) {
+        if (!ent.isFile()) continue;
+        const name = ent.name;
+        const isTarget =
+          name.startsWith("speed-clean-") && (name.endsWith(".log") || name.endsWith(".log.exit"));
+        if (!isTarget) continue;
+        const fullPath = path.join(tmpDir, name);
+        try {
+          const st = fs.statSync(fullPath);
+          fs.unlinkSync(fullPath);
+          deletedFiles += 1;
+          freedBytes += st.size || 0;
+        } catch (e) {}
+        if (deletedFiles >= 200) break;
+      }
+    } catch (e) {}
+
+    const endedAt = new Date().toISOString();
+    lastCleanupRun = {
+      startedAt,
+      endedAt,
+      exitCode: 0,
+      output: `Limpeza do servidor concluída. Arquivos removidos: ${deletedFiles}.`,
+      deletedFiles,
+      freedBytes,
+    };
+    return { ok: true, status: 200, startedAt };
   }
 
   if (currentCleanup) {
@@ -226,9 +385,38 @@ const server = http.createServer(async (req, res) => {
         port: listenPort,
         user: ADMIN_USER,
         allowRemote: ALLOW_REMOTE,
-        cleanupEnabled: CLEANUP_ENABLED,
+        cleanupEnabled: SUPPORT_CLEANUP_ENABLED,
         platform: process.platform,
       });
+    }
+
+    if (url.pathname === "/api/monitor/state" && req.method === "GET") {
+      return sendJson(res, 200, { state: monitorState, logs: monitorLogs });
+    }
+
+    if (url.pathname === "/api/monitor/stream" && req.method === "GET") {
+      sendSseHeaders(res);
+      monitorClients.add(res);
+
+      sseSend(res, "monitor", { state: monitorState, log: monitorLogs[monitorLogs.length - 1] || null });
+
+      const keepAlive = setInterval(() => {
+        try {
+          res.write(": keep-alive\n\n");
+        } catch (e) {}
+      }, 25000);
+
+      req.on("close", () => {
+        clearInterval(keepAlive);
+        monitorClients.delete(res);
+      });
+      return;
+    }
+
+    if (url.pathname === "/api/ping/google" && req.method === "GET") {
+      const g1 = await tcpPing("8.8.8.8", 53, 1500);
+      const g2 = await tcpPing("1.1.1.1", 53, 1500);
+      return sendJson(res, 200, { googleDns: g1, cloudflareDns: g2, ts: new Date().toISOString() });
     }
 
     if (url.pathname === "/api/login" && req.method === "POST") {
@@ -271,6 +459,19 @@ const server = http.createServer(async (req, res) => {
       if (!isPublicPath(url.pathname)) {
         return sendRedirect(res, 302, "/login.html");
       }
+    }
+
+    if (url.pathname === "/download/cleanup.ps1" && req.method === "GET") {
+      const filePath = path.join(__dirname, "scripts", "cleanup.ps1");
+      return fs.readFile(filePath, (err, data) => {
+        if (err) return sendText(res, 404, "Não encontrado.");
+        res.writeHead(200, {
+          "content-type": "text/plain; charset=utf-8",
+          "content-disposition": 'attachment; filename="cleanup.ps1"',
+          "cache-control": "no-store",
+        });
+        res.end(data);
+      });
     }
 
     if (url.pathname === "/api/upload-test" && req.method === "POST") {

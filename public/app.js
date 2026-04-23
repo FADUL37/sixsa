@@ -9,6 +9,15 @@ const els = {
   download: document.getElementById("download"),
   upload: document.getElementById("upload"),
   connStatus: document.getElementById("connStatus"),
+  alerqBadge: document.getElementById("alerqBadge"),
+  alerqStatus: document.getElementById("alerqStatus"),
+  alerqHttp: document.getElementById("alerqHttp"),
+  alerqLatency: document.getElementById("alerqLatency"),
+  alerqLog: document.getElementById("alerqLog"),
+  clientOnline: document.getElementById("clientOnline"),
+  clientDns: document.getElementById("clientDns"),
+  serverPing: document.getElementById("serverPing"),
+  clientLog: document.getElementById("clientLog"),
   audioDevice: document.getElementById("audioDevice"),
   btnAudioPerm: document.getElementById("btnAudioPerm"),
   btnRecord: document.getElementById("btnRecord"),
@@ -34,6 +43,15 @@ function formatMbps(mbps) {
 function formatMs(ms) {
   if (!Number.isFinite(ms)) return "—";
   return `${Math.round(ms)} ms`;
+}
+
+function appendLog(el, msg) {
+  if (!el) return;
+  const ts = new Date().toLocaleTimeString();
+  el.textContent += `[${ts}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+  const lines = el.textContent.split("\n");
+  if (lines.length > 180) el.textContent = lines.slice(lines.length - 180).join("\n");
 }
 
 function median(nums) {
@@ -115,7 +133,7 @@ async function validateConnection() {
     setConnStatus("Validando...");
     const localRes = await fetch("/api/health", { cache: "no-store" });
     const localOk = localRes.ok;
-    const health = await localRes.json().catch(() => ({}));
+    await localRes.json().catch(() => ({}));
 
     let internetOk = false;
     try {
@@ -131,17 +149,74 @@ async function validateConnection() {
     setConnStatus(parts.join(" | "));
 
     if (els.btnCleanup) {
-      if (health && health.cleanupEnabled === false) {
-        els.btnCleanup.disabled = true;
-        if (els.cleanupMsg) els.cleanupMsg.textContent = "Limpeza indisponível neste servidor.";
-      } else {
-        els.btnCleanup.disabled = false;
-        if (els.cleanupMsg) els.cleanupMsg.textContent = "";
-      }
+      els.btnCleanup.disabled = false;
+      els.btnCleanup.classList.add("btn-danger");
+      els.btnCleanup.classList.remove("btn-secondary");
+      els.btnCleanup.textContent = "Executar limpeza";
+      if (els.cleanupMsg) els.cleanupMsg.textContent = "";
     }
   } finally {
     if (els.btnConn) els.btnConn.disabled = false;
   }
+}
+
+async function checkClientConnectivity() {
+  if (els.clientOnline) els.clientOnline.textContent = navigator.onLine ? "Online" : "Offline";
+
+  try {
+    const t0 = performance.now();
+    const res = await fetch("https://dns.google/resolve?name=google.com&type=A", { cache: "no-store" });
+    await res.json().catch(() => ({}));
+    const t1 = performance.now();
+    if (els.clientDns) els.clientDns.textContent = `${Math.round(t1 - t0)} ms`;
+  } catch (e) {
+    if (els.clientDns) els.clientDns.textContent = "Falhou";
+  }
+
+  try {
+    const res = await fetch("/api/ping/google", { cache: "no-store" });
+    const data = await res.json();
+    const g = data.googleDns;
+    if (els.serverPing) els.serverPing.textContent = g && g.ok ? `${Math.round(g.latencyMs)} ms` : "Falhou";
+  } catch (e) {
+    if (els.serverPing) els.serverPing.textContent = "Falhou";
+  }
+
+  appendLog(
+    els.clientLog,
+    `Navegador=${navigator.onLine ? "online" : "offline"} | DNS(browser)=${els.clientDns?.textContent || "—"} | DNS(server)=${els.serverPing?.textContent || "—"}`
+  );
+}
+
+function renderAlerq(state) {
+  if (!state) return;
+  if (els.alerqStatus) els.alerqStatus.textContent = state.ok ? "Online" : "Offline";
+  if (els.alerqHttp) els.alerqHttp.textContent = state.status ? `${state.status}` : "—";
+  if (els.alerqLatency) els.alerqLatency.textContent = formatMs(state.latencyMs);
+  if (els.alerqBadge) {
+    els.alerqBadge.textContent = state.ok ? "OK" : "OFF";
+    els.alerqBadge.classList.toggle("ok", Boolean(state.ok));
+    els.alerqBadge.classList.toggle("bad", !state.ok);
+  }
+}
+
+function startAlerqStream() {
+  if (!els.alerqLog) return;
+  const es = new EventSource("/api/monitor/stream");
+  es.addEventListener("monitor", (ev) => {
+    const payload = JSON.parse(ev.data);
+    if (payload.state) renderAlerq(payload.state);
+    if (payload.log) {
+      const l = payload.log;
+      const msg = l.ok
+        ? `OK status=${l.status} latency=${Math.round(l.latencyMs)}ms`
+        : `FALHA ${l.error || "sem detalhes"}`;
+      appendLog(els.alerqLog, msg);
+    }
+  });
+  es.addEventListener("error", () => {
+    appendLog(els.alerqLog, "Stream desconectado. Tentando reconectar...");
+  });
 }
 
 async function runSpeedTest() {
@@ -231,6 +306,7 @@ async function startCleanup() {
     if (!res.ok) {
       const text = await res.text();
       els.cleanupStatus.textContent = `Erro: ${text}`;
+      if (els.cleanupMsg) els.cleanupMsg.textContent = "Não foi possível executar a limpeza.";
       return;
     }
 
@@ -345,5 +421,10 @@ ensureAuth()
     setAudioStatus("Clique em “Permitir microfone”.");
     setAudioButtons();
     await fetchCleanupStatus();
+    startAlerqStream();
+    await checkClientConnectivity().catch(() => {});
+    setInterval(() => {
+      checkClientConnectivity().catch(() => {});
+    }, 5000);
   })
   .catch(() => {});

@@ -7,7 +7,7 @@ services:
       - "5176:5173"
     environment:
       ADMIN_USER: "${ADMIN_USER:-admin}"
-      ADMIN_PASSWORD: "${ADMIN_PASSWORD}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Defina ADMIN_PASSWORD (senha do login)}"
       HOST: "0.0.0.0"
       PORT: "5173"
       ALLOW_REMOTE: "true"
